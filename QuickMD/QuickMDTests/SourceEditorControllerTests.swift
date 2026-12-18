@@ -242,6 +242,27 @@ final class SourceEditorControllerTests: XCTestCase {
         XCTAssertEqual(changes, 1, "load never fires onChange")
     }
 
+    /// The code font has no Hangul: the base-font stamp must not undo the
+    /// fallback, or committed Hangul draws as glyph 0 (nothing on screen).
+    func testTypedAndLoadedHangulKeepAFallbackFontWithRealGlyphs() {
+        let (controller, _, _) = makeEditor("제목\n")
+        let textView = controller.textView
+        textView.setSelectedRange(NSRange(location: 3, length: 0))
+        userAction(controller) {
+            textView.setMarkedText("한", selectedRange: NSRange(location: 1, length: 0),
+                                   replacementRange: textView.selectedRange())
+            textView.insertText("한", replacementRange: textView.markedRange())
+        }
+        type(controller, "글")
+        XCTAssertEqual(controller.text, "제목\n한글")
+        let layoutManager = textView.layoutManager!
+        layoutManager.ensureLayout(for: textView.textContainer!)
+        for index in [0, 1, 3, 4] {
+            let glyph = layoutManager.cgGlyph(at: layoutManager.glyphIndexForCharacter(at: index))
+            XCTAssertNotEqual(glyph, 0, "character \(index) has no glyph")
+        }
+    }
+
     func testReplaceAllIsOneUndoableEditAndFiresOnChange() {
         let (controller, _, _) = makeEditor("saved text\nline two")
         var changes = 0

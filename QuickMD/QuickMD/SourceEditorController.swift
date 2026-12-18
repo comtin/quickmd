@@ -239,7 +239,7 @@ final class SourceEditorController: NSObject, NSTextViewDelegate, NSTextStorageD
     /// `focus()` asked for before the view had a window (the session mounts
     /// and focuses in one pass); honoured when it gets one.
     private var focusRequested = false
-    /// Re-entrancy guard for the attribute fix-up in `didProcessEditing`.
+    /// Re-entrancy guard for the attribute stamp in `willProcessEditing`.
     private var isFixingAttributes = false
     /// The last height handed to `onFindBarHeightChange`.
     private var reportedFindBarHeight: CGFloat = 0
@@ -1139,26 +1139,33 @@ final class SourceEditorController: NSObject, NSTextViewDelegate, NSTextStorageD
 
     // MARK: - NSTextStorageDelegate
 
+    /// Every character change, whichever path made it (typing, undo, the
+    /// find bar, `load`): a tint parsed from an older text must not be
+    /// applied, and a new one is due. `load` / `reload` / `replaceAll` start
+    /// theirs right after, which supersedes this debounce.
+    func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions,
+                     range editedRange: NSRange, changeInLength delta: Int) {
+        guard editedMask.contains(.editedCharacters) else { return }
+        textGeneration &+= 1
+        scheduleTint()
+    }
+
     /// Plain text has ONE style. Restyling (`apply(style:)`) rewrites the
     /// storage's attributes, but undo operations keep the text they removed
     /// with the attributes it had — undoing a deletion after a zoom would
     /// bring back a run in the old font. Every character edit is therefore
     /// stamped with the current base font and colour; attribute changes are
-    /// left alone (they are ours). Changing attributes, not characters, is
-    /// what `didProcessEditing` allows. Per keystroke this touches the typed
+    /// left alone (they are ours). Per keystroke this touches the typed
     /// range. ADDED, not replaced: `setAttributes` would also strip what
     /// NSTextView itself keeps on the range — the marked-text underline of an
     /// input method or a dead key composing there.
-    func textStorage(_ textStorage: NSTextStorage, didProcessEditing editedMask: NSTextStorageEditActions,
+    ///
+    /// BEFORE the storage fixes attributes, not after (`didProcessEditing`):
+    /// its font fallback then runs on the stamped code font, so characters
+    /// that font has no glyph for (Hangul, CJK, emoji) still get a font that
+    /// draws them. Stamped afterwards they drew as nothing.
+    func textStorage(_ textStorage: NSTextStorage, willProcessEditing editedMask: NSTextStorageEditActions,
                      range editedRange: NSRange, changeInLength delta: Int) {
-        // Every character change, whichever path made it (typing, undo, the
-        // find bar, `load`): a tint parsed from an older text must not be
-        // applied, and a new one is due. `load` / `reload` / `replaceAll`
-        // start theirs right after, which supersedes this debounce.
-        if editedMask.contains(.editedCharacters) {
-            textGeneration &+= 1
-            scheduleTint()
-        }
         guard editedMask.contains(.editedCharacters), !isFixingAttributes,
               editedRange.length > 0, NSMaxRange(editedRange) <= textStorage.length else { return }
         let attributes = baseAttributes
